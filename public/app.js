@@ -200,7 +200,21 @@ function otherCard(d) {
   const p = d.plan, rest = p.kind === 'rest', color = rest ? '#8E8E93' : KIND_COLOR.spinning;
   const steps = (p.steps || []).map((s) => `<div class="line"><span class="ln">${esc(s.label)}</span><span class="lv">${esc(s.detail)}</span></div>`).join('');
   return `<div class="card hero" style="--a:${color}"><div class="hero-top"><div class="ht-text"><div class="kicker" style="color:${color}">${esc(nice(p.label))}</div><div class="hero-title">${esc(p.title)}</div></div>${d.stat ? statChip(d.stat) : ''}</div>
-    ${p.targets?.duration_min ? `<div class="bigs"><div><span>Dauer</span><b>${p.targets.duration_min}<small> min</small></b></div></div>` : ''}<p class="blurb">${esc(p.summary || '')}</p>${steps ? `<div class="lines">${steps}</div>` : ''}</div>`;
+    ${p.targets?.duration_min ? `<div class="bigs"><div><span>Dauer</span><b>${p.targets.duration_min}<small> min</small></b></div></div>` : ''}<p class="blurb">${esc(p.summary || '')}</p>${steps ? `<div class="lines">${steps}</div>` : ''}${rest && !d.strength_done ? '<button type="button" class="link purple" id="kraftStart">Krafttraining starten</button>' : ''}</div>`;
+}
+async function openKraftStart() {
+  let saved = [];
+  try { saved = (await api('/strength/workouts')).workouts || []; } catch { /* ohne gespeicherte Workouts */ }
+  const el = document.createElement('div'); el.className = 'sheet-wrap';
+  el.innerHTML = `<div class="sheet-bg"></div><div class="sheet" role="dialog" aria-modal="true" aria-label="Krafttraining starten"><div class="grabber"></div><h3>Krafttraining starten</h3><p class="muted">Auch am Ruhetag. Das Training zählt als eigene Einheit.</p><div class="group"><button type="button" class="srow btn" data-kblank><span class="sl">Leeres Training</span><span class="muted">Übungen später hinzufügen</span></button>${saved.map((w) => `<button type="button" class="srow btn" data-kw="${esc(w.id)}"><span class="sl">${esc(w.name)}</span><span class="muted">${w.exercises.length} ${w.exercises.length === 1 ? 'Übung' : 'Übungen'}</span></button>`).join('')}</div><button type="button" class="link" id="kClose">Abbrechen</button></div>`;
+  document.body.append(el); requestAnimationFrame(() => el.classList.add('open'));
+  const close = () => { el.classList.remove('open'); setTimeout(() => el.remove(), 250); };
+  $('.sheet-bg', el).onclick = close; $('#kClose', el).onclick = close;
+  $('[data-kblank]', el).onclick = () => { close(); go('log', { kind: 'strength_x', blank: true }); };
+  $$('[data-kw]', el).forEach((b) => b.addEventListener('click', async () => {
+    const w = saved.find((x) => x.id === b.dataset.kw); if (!w) return;
+    try { await api('/strength/template', { kind: 'strength_x', exercises: w.exercises }); close(); go('log', { kind: 'strength_x' }); } catch (e) { toast(e.message); }
+  }));
 }
 const CHEV = '<svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
 function infoCard(d, collapsible = false) {
@@ -283,6 +297,7 @@ function drawToday(d, stale) {
   const sickDay = !!(p.sick || p.relapse);
   if (!sickDay) html += returnCard(d);
   html += sickDay ? sickCard(d) : g === 'strength' && d.session ? heuteKraftCard(d) : g === 'run' ? runCard({ ...d, garmin: d.garmin, stat: p.kind !== 'rest' ? { date: d.date, status: d.status } : null }) : otherCard({ ...d, stat: p.kind !== 'rest' ? { date: d.date, status: d.status } : null });
+  if (!sickDay && g !== 'strength' && g !== 'run' && d.strength_done) html += heuteKraftCard(d);
   if (g === 'run' && !sickDay) html += `<div id="wx"></div>` + fitCard(d);
   html += infoCard(d, true) + energyCard(d);
   const main = d.evaluation ? d.done.find((x) => x.id === d.evaluation.activity_id) : null;
@@ -293,6 +308,7 @@ function drawToday(d, stale) {
   app.innerHTML = html;
   $$('[data-go]', app).forEach((b) => b.addEventListener('click', () => go(b.dataset.go, { kind: b.dataset.kind, blank: !!b.dataset.blank, edit: !!b.dataset.edit })));
   play(app, 'today');
+  $('#kraftStart')?.addEventListener('click', openKraftStart);
   $('#painBtn')?.addEventListener('click', () => openPain(d.date));
   $('#siBtn')?.addEventListener('click', () => go('day', { date: d.date }));
   $('#unfitBtn')?.addEventListener('click', async () => {
@@ -451,7 +467,8 @@ const dm = (iso) => `${Number(iso.slice(8, 10))}. ${MON[Number(iso.slice(5, 7)) 
 const check = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#34C759" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-label="erledigt" role="img"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg>';
 let weekEdit = null; // {order:[Plan], sel:null|index} solange die Woche bearbeitet wird
 const GRIP = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#C7C7CC" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 9h14M5 15h14"/></svg>';
-const isDone = (p) => p.status === 'done' || (p.status !== 'skipped' && p.done?.length > 0);
+const isDone = (p) => p.status === 'done'; // nur passende Einheiten zählen, nicht jede Aktivität (Padel ersetzt keinen Lauf)
+const base0 = (d) => (d.next ? [...d.week, d.next] : d.week);
 const RING = { open: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#C7C7CC" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg>', skipped: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#8E8E93" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg>' };
 const SPC = { run: KIND_COLOR.running, strength: KIND_COLOR.strength, spin: KIND_COLOR.spinning, other: '#8E8E93', done: '#34C759' };
 function consCard(c, today) {
@@ -474,31 +491,32 @@ async function loadReview(todayIso) {
 }
 function drawWeek(d, stale) {
   const w = weekEdit ? weekEdit.order : d.week; // Tage (Datum) bleiben, Einheiten wandern
-  const dates = d.week.map((p) => p.date);
+  const base = weekEdit && d.next ? [...d.week, d.next] : d.week; // im Bearbeiten-Modus kommt der Montag der Folgewoche dazu
+  const dates = base.map((p) => p.date);
   const c = { run: [0, 0], strength: [0, 0], spin: [0, 0] };
   d.week.forEach((p) => { const g = group(p.kind); if (c[g]) { c[g][1]++; if (isDone(p)) c[g][0]++; } });
   const b0 = d.week[0]?.block;
   const tgt = d.target_km || 0, dn = d.done_km || 0, pct = tgt ? Math.min(1, dn / tgt) : 0;
   const dots = [['Laufen', c.run, KIND_COLOR.running], ['Kraft', c.strength, KIND_COLOR.strength], ['Spinning', c.spin, KIND_COLOR.spinning]].filter(([, v]) => v[1]).map(([l, v, col]) => `<span><i style="background:${col}"></i>${l} ${v[0]}/${v[1]}</span>`).join('');
   const wk = `<div class="card wkcard">${ringHtml({ p: pct, color: KIND_COLOR.running, size: 92, sw: 9, center: `<b class="${pct >= 0.995 ? 'r3' : ''}"><em data-count="${Math.round(pct * 100)}" data-dec="0">${Math.round(pct * 100)}</em><i>%</i></b>` })}<div class="wk-text"><div class="wk-km"><b><em data-count="${dn}" data-dec="1">${dec(dn, 1)}</em></b><span> von ${dec(tgt, tgt % 1 ? 1 : 0)} km</span></div><div class="wk-sub">Laufumfang diese Woche</div><div class="wk-dots">${dots}</div></div></div>`;
-  const locked = (p, i) => p.sick || p.fixed || dates[i] < d.today || d.week[i].done?.length > 0 || d.week[i].fixed;
-  const anyMoved = d.week.some((p) => p.moved);
+  const locked = (p, i) => !!(p.sick || p.fixed || base[i].sick || base[i].fixed || base[i].status === 'done' || (dates[i] < d.today && group(base[i].kind) === 'rest')); // verpasste Einheiten vergangener Tage dürfen verschoben werden
+  const anyMoved = base0(d).some((p) => p.moved);
   app.innerHTML = `<div class="head row-head"><div><div class="eyebrow">${dm(dates[0])} – ${dm(dates[6])}${b0 ? ' · ' + esc(b0.label) + ', Woche ' + b0.week : ''}${stale ? ' · offline' : ''}</div><h1>Woche</h1></div><button type="button" class="textbtn" id="wedit">${weekEdit ? 'Fertig' : 'Bearbeiten'}</button></div>
-    ${weekEdit ? '<p class="foot edit-hint">Ziehe eine Einheit am Griff auf einen anderen Tag oder tippe zwei Tage nacheinander an, um sie zu tauschen. Spinning und vergangene Tage bleiben fest.</p>' : wk}
+    ${weekEdit ? '<p class="foot edit-hint">Ziehe eine Einheit am Griff auf einen anderen Tag oder tippe zwei Tage nacheinander an, um sie zu tauschen. Auch eine verpasste Einheit von gestern lässt sich auf heute legen und Kraft auf den Montag der Folgewoche. Spinning, erledigte und kranke Tage bleiben fest.</p>' : wk}
     ${weekEdit ? '' : '<div id="rv"></div>'}
     <div class="days${weekEdit ? ' editing' : ''}" id="days">${w.map((p, i) => {
     const g = group(p.kind), t = p.targets || {}, today = dates[i] === d.today, rest = g === 'rest', lock = locked(p, i);
     const col = { run: '#FF6B2C', strength: '#AF52DE', spin: '#0A84FF' }[g];
     const moved = weekEdit ? p.date !== dates[i] || p.moved : p.moved;
-    const extraTxt = rest && (d.week[i].done || []).length ? 'Zusätzlich: ' + (d.week[i].done || []).map((x) => (SPORT[x.sport] || x.sport) + (x.distance_m > 1500 ? ' ' + dec(x.distance_m / 1000, 1) + ' km' : '')).join(', ') : '';
-    const meta = [rest ? (extraTxt || (p.sick ? 'nicht gewertet' : p.relapse ? 'Rückfall-Schutz' : '')) : (p.title || '').replace(/^Kraft [AB]: /, ''), moved ? 'verschoben' : d.week[i].status === 'skipped' ? 'ausgefallen' : p.provisional && !rest ? 'vorläufig' : ''].filter(Boolean).join(' · ');
-    const act = d.week[i].done || [];
+    const extraTxt = rest && (base[i].done || []).length ? 'Zusätzlich: ' + (base[i].done || []).map((x) => (SPORT[x.sport] || x.sport) + (x.distance_m > 1500 ? ' ' + dec(x.distance_m / 1000, 1) + ' km' : '')).join(', ') : '';
+    const meta = [rest ? (extraTxt || (p.sick ? 'nicht gewertet' : p.relapse ? 'Rückfall-Schutz' : '')) : (p.title || '').replace(/^Kraft [AB]: /, ''), moved ? 'verschoben' : base[i].status === 'skipped' ? 'ausgefallen' : p.provisional && !rest ? 'vorläufig' : ''].filter(Boolean).join(' · ');
+    const act = base[i].done || [];
     const unit = g === 'run' ? 'km' : 'min';
     const planV = g === 'run' ? t.distance_km : t.duration_min;
     const actV = g === 'run' ? act.filter((x) => x.sport === 'running').reduce((s, x) => s + (x.distance_m || 0), 0) / 1000 : act.reduce((s, x) => s + (x.duration_s || 0), 0) / 60;
     const fmtV = (v) => (g === 'run' ? dec(v, 1) : String(Math.round(v)));
-    const pv = rest || weekEdit || (!planV && !(actV > 0)) ? '' : actV > 0.05 ? `<div class="pv"><b style="color:${col}">${fmtV(actV)}</b><small>${planV ? `/ ${fmtV(planV)} ` : ''}${unit}</small></div>` : `<div class="pv plan${d.week[i].status === 'skipped' ? ' skip' : ''}"><b>${fmtV(planV)}</b><small>${unit}</small></div>`;
-    return `<div class="day${today ? ' today' : ''}${rest ? ' rest' : ''}${weekEdit && lock ? ' lock' : ''}${weekEdit && weekEdit.sel === i ? ' sel' : ''}" data-i="${i}"${rest && extraTxt && !weekEdit ? ` data-actid="${d.week[i].done[0].id}"` : ''}${!rest && !weekEdit ? ` data-open="${dates[i]}" data-kind="${g === 'strength' ? p.kind : ''}"` : ''}><div class="dd"><span>${esc(d.week[i].weekday.slice(0, 2))}</span><b>${Number(dates[i].slice(8, 10))}</b></div>${rest ? '' : `<i class="dbar" style="background:${col}"></i>`}<div class="dt"><b>${esc(rest ? (p.sick ? 'Krank' : p.relapse ? 'Pause' : 'Ruhetag') : nice(p.label).replace(/ \(.*/, ''))}</b>${meta ? `<small>${esc(meta)}</small>` : ''}</div>${pv}${weekEdit ? (lock ? '' : `<span class="grip" data-grip="${i}" aria-label="Verschieben">${GRIP}</span>`) : (!rest && dates[i] <= d.today) ? `<button type="button" class="ring" data-ring="${i}" aria-label="${isDone(d.week[i]) ? 'Als offen markieren' : 'Als erledigt markieren'}">${isDone(d.week[i]) ? check : d.week[i].status === 'skipped' ? RING.skipped : RING.open}</button>` : today ? '<span class="tbadge">Heute</span>' : ''}</div>`;
+    const pv = rest || weekEdit || (!planV && !(actV > 0)) ? '' : actV > 0.05 ? `<div class="pv"><b style="color:${col}">${fmtV(actV)}</b><small>${planV ? `/ ${fmtV(planV)} ` : ''}${unit}</small></div>` : `<div class="pv plan${base[i].status === 'skipped' ? ' skip' : ''}"><b>${fmtV(planV)}</b><small>${unit}</small></div>`;
+    return `${weekEdit && i === 7 ? '<div class="eyebrow nextwk">Nächste Woche</div>' : ''}<div class="day${today ? ' today' : ''}${rest ? ' rest' : ''}${weekEdit && lock ? ' lock' : ''}${weekEdit && weekEdit.sel === i ? ' sel' : ''}" data-i="${i}"${rest && extraTxt && !weekEdit ? ` data-actid="${base[i].done[0].id}"` : ''}${!rest && !weekEdit ? ` data-open="${dates[i]}" data-kind="${g === 'strength' ? p.kind : ''}"` : ''}><div class="dd"><span>${esc(base[i].weekday.slice(0, 2))}</span><b>${Number(dates[i].slice(8, 10))}</b></div>${rest ? '' : `<i class="dbar" style="background:${col}"></i>`}<div class="dt"><b>${esc(rest ? (p.sick ? 'Krank' : p.relapse ? 'Pause' : 'Ruhetag') : nice(p.label).replace(/ \(.*/, ''))}</b>${meta ? `<small>${esc(meta)}</small>` : ''}</div>${pv}${weekEdit ? (lock ? '' : `<span class="grip" data-grip="${i}" aria-label="Verschieben">${GRIP}</span>`) : (!rest && dates[i] <= d.today) ? `<button type="button" class="ring" data-ring="${i}" aria-label="${isDone(base[i]) ? 'Als offen markieren' : 'Als erledigt markieren'}">${isDone(base[i]) ? check : base[i].status === 'skipped' ? RING.skipped : RING.open}</button>` : today ? '<span class="tbadge">Heute</span>' : ''}</div>`;
   }).join('')}</div>
     ${!weekEdit && d.consistency ? consCard(d.consistency, d.today) : ''}
     ${weekEdit ? '' : `<div class="group"><button type="button" class="srow btn" id="actsBtn"><i class="si2 orange"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></i><span class="sl">Vergangene Aktivitäten</span><span class="muted">30 Tage</span>${CHEV_R}</button></div>`}
@@ -513,10 +531,10 @@ function drawWeek(d, stale) {
   $$('.ring', app).forEach((b) => b.addEventListener('click', async (ev) => {
     ev.stopPropagation();
     const i = Number(b.dataset.ring);
-    try { await setStatus(dates[i], isDone(d.week[i]) ? (d.week[i].auto ? 'skipped' : null) : 'done'); render(); } catch (e) { toast(e.message); }
+    try { await setStatus(dates[i], isDone(base[i]) ? (base[i].auto ? 'skipped' : null) : 'done'); render(); } catch (e) { toast(e.message); }
   }));
   $('#wedit').onclick = async () => {
-    if (!weekEdit) { weekEdit = { order: [...d.week], sel: null }; return drawWeek(d, stale); }
+    if (!weekEdit) { weekEdit = { order: [...base0(d)], sel: null }; return drawWeek(d, stale); }
     const days = Object.fromEntries(dates.map((dt, i) => [dt, weekEdit.order[i].sick_slot || weekEdit.order[i].kind])); // kranke Tage tragen ihre Einheit als sick_slot
     const changed = weekEdit.order.some((p, i) => p.date !== dates[i]);
     weekEdit = null;

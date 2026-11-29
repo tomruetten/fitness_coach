@@ -16,7 +16,7 @@ import { fitnessState } from './engine/fitness.js';
 import { trends, trendsWindow } from './engine/trends.js';
 import { sessionFor, strengthAnalysis, exerciseInfo, exerciseCatalog, loggedDay } from './engine/strength.js';
 import { addDays, diffDays, weekDates, weekday } from './engine/dates.js';
-import { illnessState, illnessView, SEVERITIES } from './engine/illness.js';
+import { illnessState, illnessView, isSick, SEVERITIES } from './engine/illness.js';
 import { GarminClient } from './garmin/client.js';
 import { runSync } from './garmin/sync.js';
 import { timingSafeEqual } from 'crypto';
@@ -257,10 +257,12 @@ export function createApp({ store = getStore(), garmin = null, serveStatic = fal
     const plans = planWeek({ ...ctx, today: ctx.today });
     const dates = weekDates(ctx.date);
     const week = plans.map((p, i) => ({ ...p, done: ctx.activities.filter((a) => a.local_date === dates[i]).map((a) => ({ id: a.id, sport: a.sport, duration_s: a.duration_s, distance_m: a.distance_m, avg_hr: a.avg_hr, max_hr: a.max_hr, load: a.load, ascent_m: a.ascent_m, rpe: a.rpe, te: a.te_aerobic, te_aerobic: a.te_aerobic, cad: a.avg_cadence, avg_cadence: a.avg_cadence, segments: a.sport === 'running' ? a.best?.segments : undefined, zone_s: a.zone_s, splits: a.sport === 'running' ? a.km_splits : undefined })) }));
+    const nextMon = addDays(dates[0], 7);
+    const nx = planDay({ ...ctx, date: nextMon, today: ctx.today }, { provisional: true });
     const runKm = (list) => list.filter((a) => a.sport === 'running').reduce((s, a) => s + (a.distance_m || 0), 0) / 1000;
     const target = week.reduce((s, p) => s + (p.targets?.distance_km && !String(p.kind).startsWith('strength') ? Number(p.targets.distance_km) : 0), 0);
     const [gOauth, gSent] = await Promise.all([store.getSetting('garmin_oauth'), store.getSetting('garmin_sent')]);
-    res.json({ today: ctx.today, garmin_connected: !!gOauth?.oauthToken, lthr: ctx.settings.lthr, consistency: consistency({ activities: ctx.activities, settings: ctx.settings, today: ctx.today }), target_km: Math.round(target * 10) / 10, done_km: Math.round(week.reduce((s, p) => s + runKm(p.done), 0) * 10) / 10, week: week.map((p) => { const auto = !ctx.settings._status?.[p.date] && matchingActivities(p, ctx.activities, p.date).length > 0; return { ...p, garmin_sent: (gSent || {})[p.date] || null, garmin_can: !!planToWorkout(p), status: p.sick ? 'sick' : ctx.settings._status?.[p.date] || (auto || (String(p.kind).startsWith('strength') && ctx.sets.some((s) => s.date === p.date && s.done !== false)) ? 'done' : null), auto, evaluation: p.date <= ctx.today ? evaluateSession({ plan: p, activities: ctx.activities, date: p.date }) : null }; }) });
+    res.json({ next: { date: nx.date, weekday: nx.weekday, kind: nx.kind, label: nx.label, fixed: !!nx.fixed, title: nx.title, targets: nx.targets, provisional: true, garmin_can: !!planToWorkout(nx), moved: !!ctx.settings._ov?.[nextMon] }, today: ctx.today, garmin_connected: !!gOauth?.oauthToken, lthr: ctx.settings.lthr, consistency: consistency({ activities: ctx.activities, settings: ctx.settings, today: ctx.today }), target_km: Math.round(target * 10) / 10, done_km: Math.round(week.reduce((s, p) => s + runKm(p.done), 0) * 10) / 10, week: week.map((p) => { const auto = !ctx.settings._status?.[p.date] && matchingActivities(p, ctx.activities, p.date).length > 0; return { ...p, garmin_sent: (gSent || {})[p.date] || null, garmin_can: !!planToWorkout(p), status: p.sick ? 'sick' : ctx.settings._status?.[p.date] || (auto || (String(p.kind).startsWith('strength') && ctx.sets.some((s) => s.date === p.date && s.done !== false)) ? 'done' : null), auto, evaluation: p.date <= ctx.today ? evaluateSession({ plan: p, activities: ctx.activities, date: p.date }) : null }; }) });
   }));
 
   // Rückblick auf die letzte volle Woche (am Montag/Dienstag wird er oben in der Woche gezeigt).
@@ -405,19 +407,30 @@ export function createApp({ store = getStore(), garmin = null, serveStatic = fal
     res.json({ ok: true });
   }));
 
-  // Woche umplanen: Einheiten zwischen Tagen der laufenden Woche tauschen (Datum -> Einheit).
+  // Woche umplanen: Einheiten zwischen Tagen tauschen (Datum -> Einheit). Beteiligt sind die Tage der laufenden Woche
+  // und der Montag danach. Vergangene Tage dürfen ihre Einheit abgeben, solange sie nicht erledigt oder krank waren
+  // (verpasste Einheit auf heute legen, Wochenend-Kraft auf Montag verschieben).
   app.post('/api/week/plan', wrap(async (req, res) => {
-    const settings = await loadSettings(store);
-    const today = todayIn(settings.timezone);
-    const dates = weekDates(today);
+    const ctx = await loadContext(store);
+    const settings = ctx.settings, today = ctx.today;
+    const dates = weekDates(today), nextMon = addDays(dates[0], 7), all8 = [...dates, nextMon];
     const all = (await store.getSetting('day_overrides')) || {};
-    if (req.body?.reset) dates.forEach((d) => delete all[d]);
+    const std = (d) => settings.week[weekday(d)]?.kind;
+    const eff = (d) => all[d] || std(d);
+    if (req.body?.reset) all8.forEach((d) => delete all[d]);
     else {
       const given = req.body?.days || {};
-      const kinds = Object.values(settings.week).map((s) => s.kind).sort();
-      const mine = dates.map((d) => given[d]);
+      const mine = all8.map((d) => given[d] ?? (d === nextMon ? eff(d) : undefined));
+      const kinds = all8.map(std).sort();
       if (mine.some((k) => !k) || [...mine].sort().join() !== kinds.join()) return res.status(400).json({ error: 'Ungültige Wochenplanung' });
-      dates.forEach((d, i) => { if (mine[i] === (settings.week[weekday(d)]?.kind)) delete all[d]; else all[d] = mine[i]; });
+      for (let i = 0; i < all8.length; i++) {
+        const d = all8[i];
+        if (mine[i] === eff(d) || d >= today) continue;
+        const cur = eff(d);
+        const done = settings._status?.[d] === 'done' || matchingActivities({ kind: cur }, ctx.activities, d).length > 0 || (String(cur).startsWith('strength') && ctx.sets.some((x) => x.date === d && x.done !== false));
+        if (cur === 'rest' || done || isSick(settings, d, today)) return res.status(400).json({ error: 'Dieser vergangene Tag kann nicht verändert werden' });
+      }
+      all8.forEach((d, i) => { if (mine[i] === std(d)) delete all[d]; else all[d] = mine[i]; });
     }
     for (const k of Object.keys(all)) if (k < addDays(today, -60)) delete all[k];
     await store.setSetting('day_overrides', all);

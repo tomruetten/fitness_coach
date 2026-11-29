@@ -172,3 +172,45 @@ test('Woche umplanen funktioniert auch nach einer Krankheit in der Woche (Einhei
   }
   t.close();
 });
+
+test('Woche umplanen: Montag der Folgewoche und verpasste Einheit vergangener Tage', async () => {
+  const t = await boot();
+  const w0 = await (await t.call('/api/week')).json();
+  const today = w0.today, wk = w0.week;
+  assert.ok(w0.next && w0.next.date === addDays(wk[0].date, 7), 'Folgemontag wird mitgeliefert');
+  const days = Object.fromEntries([...wk, w0.next].map((p) => [p.date, p.kind]));
+  // Kraft/Lauf der laufenden Woche mit dem Folgemontag tauschen (nur zukünftige oder verpasste Tage)
+  const cand = wk.find((p) => p.date >= today && p.kind !== w0.next.kind && p.kind !== 'rest' && !p.kind.startsWith('spin'))
+    || wk.find((p) => p.date < today && p.kind !== w0.next.kind && p.kind !== 'rest' && !p.kind.startsWith('spin') && p.status !== 'done');
+  if (cand && !String(w0.next.kind).startsWith('spin') && w0.next.kind !== 'rest') {
+    [days[cand.date], days[w0.next.date]] = [days[w0.next.date], days[cand.date]];
+    assert.equal((await t.call('/api/week/plan', { days })).status, 200);
+    const w1 = await (await t.call('/api/week')).json();
+    assert.equal(w1.next.kind, cand.kind, 'verschobene Einheit steht am Folgemontag');
+    assert.equal((await t.call('/api/week/plan', { reset: true })).status, 200);
+  }
+  // Ungültige Multimenge wird abgelehnt
+  const bad = { ...days }; bad[w0.next.date] = 'strength_x';
+  assert.equal((await t.call('/api/week/plan', { days: bad })).status, 400);
+  // Ruhetag als Quelle in der Vergangenheit bleibt fest
+  const pastRest = wk.find((p) => p.date < today && p.kind === 'rest');
+  const futureRun = wk.find((p) => p.date >= today && p.kind !== 'rest' && !p.sick);
+  if (pastRest && futureRun) {
+    const d2 = Object.fromEntries(wk.map((p) => [p.date, p.kind]));
+    d2[w0.next.date] = w0.next.kind;
+    [d2[pastRest.date], d2[futureRun.date]] = [d2[futureRun.date], d2[pastRest.date]];
+    assert.equal((await t.call('/api/week/plan', { days: d2 })).status, 400);
+  }
+  t.close();
+});
+
+test('Krafttraining an beliebigem Tag: gespeichertes Workout als Vorlage oder leer starten', async () => {
+  const t = await boot();
+  const ex = [{ id: 'kniebeuge', name: 'Kniebeuge', sets: 3, reps: '8' }, { id: 'klimmzug', name: 'Klimmzüge', sets: 3, reps: '6' }];
+  assert.equal((await t.call('/api/strength/template', { kind: 'strength_x', exercises: ex })).status, 200);
+  const s = await (await t.call('/api/strength/session?kind=strength_x')).json();
+  assert.deepEqual(s.exercises.map((e) => e.name), ['Kniebeuge', 'Klimmzüge']);
+  const b = await (await t.call('/api/strength/session?kind=strength_x&blank=1')).json();
+  assert.equal(b.exercises.length, 0);
+  t.close();
+});

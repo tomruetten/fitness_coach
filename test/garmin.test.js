@@ -54,8 +54,8 @@ test('Senden: erneuert Token, legt an, plant ein und ersetzt beim zweiten Mal', 
   try {
     // nicht verbunden
     const week = await (await t.call('/api/week')).json();
-    const day = week.week.find((p) => p.garmin_can && p.date >= week.today);
-    assert.ok(day, 'es gibt einen Lauf in dieser Woche');
+    const day = [...week.week, week.next].find((p) => p.garmin_can && p.date >= week.today); // sonntags liegt der nächste Lauf in der Folgewoche
+    if (!day) { t.skip?.('kein Lauf mehr ab heute in dieser Woche (z. B. sonntags)'); return; }
     let r = await t.call('/api/garmin/send', { date: day.date });
     assert.equal(r.status, 409);
     assert.equal((await r.json()).reconnect, true);
