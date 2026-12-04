@@ -214,3 +214,24 @@ test('Krafttraining an beliebigem Tag: gespeichertes Workout als Vorlage oder le
   assert.equal(b.exercises.length, 0);
   t.close();
 });
+
+test('Woche umplanen: Überhang einer früheren Verschiebung (Kraft am Montag) blockiert nichts', async () => {
+  const store = createMemoryStore();
+  const app = createApp({ store });
+  const server = await new Promise((r) => { const sv = app.listen(0, () => r(sv)); });
+  const call = (path, body) => fetch(`http://127.0.0.1:${server.address().port}${path}`, { method: body ? 'POST' : 'GET', headers: { 'X-Requested-With': 'fit', ...(body ? { 'Content-Type': 'application/json' } : {}), Cookie: `${COOKIE}=${createToken()}` }, body: body ? JSON.stringify(body) : undefined });
+  const today = (await (await call('/api/today')).json()).date;
+  const monday = mondayOf(today);
+  await store.setSetting('day_overrides', { [monday]: 'strength_b' }); // Kraft vom Vorwochenende liegt jetzt auf dem Montag
+  const w = await (await call('/api/week')).json();
+  const all = [...w.week, w.next];
+  const days = Object.fromEntries(all.map((p) => [p.date, p.sick_slot || p.kind]));
+  const f = all.filter((p) => p.date >= today && !p.sick);
+  const a = f.find((p, i) => f.some((q, j) => j > i && q.kind !== p.kind));
+  if (a) {
+    const b = f.find((q) => q.date > a.date && q.kind !== a.kind);
+    [days[a.date], days[b.date]] = [days[b.date], days[a.date]];
+    assert.equal((await call('/api/week/plan', { days })).status, 200);
+  }
+  server.close();
+});

@@ -421,7 +421,7 @@ export function createApp({ store = getStore(), garmin = null, serveStatic = fal
     else {
       const given = req.body?.days || {};
       const mine = all8.map((d) => given[d] ?? (d === nextMon ? eff(d) : undefined));
-      const kinds = all8.map(std).sort();
+      const kinds = all8.map(eff).sort(); // Permutation der aktuell geltenden Einheiten (frühere Verschiebungen können Überhänge hinterlassen)
       if (mine.some((k) => !k) || [...mine].sort().join() !== kinds.join()) return res.status(400).json({ error: 'Ungültige Wochenplanung' });
       for (let i = 0; i < all8.length; i++) {
         const d = all8[i];
