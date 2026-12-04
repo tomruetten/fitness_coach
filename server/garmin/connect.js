@@ -306,7 +306,7 @@ async function exchangeOAuth2(consumer, oauthToken, oauthTokenSecret, jar = null
   });
   const body5 = await r5.text();
   if (!r5.ok) {
-    throw new Error(`Garmin OAuth2-Exchange fehlgeschlagen (${r5.status}): ${body5.slice(0, 120)}`);
+    throw Object.assign(new Error(`Garmin OAuth2-Exchange fehlgeschlagen (${r5.status}): ${body5.slice(0, 120)}`), { status: r5.status });
   }
   const tok = JSON.parse(body5);
   if (!tok.access_token) throw new Error('Garmin Access-Token nicht erhalten');
@@ -324,7 +324,7 @@ function apiHeaders(accessToken) {
 
 async function call(accessToken, endpoint, method, body) {
   const res = await http(`${API_BASE}${endpoint}`, { method, headers: apiHeaders(accessToken), body: body ? JSON.stringify(body) : undefined });
-  if (res.status === 401 || res.status === 403) throw authError();
+  if (res.status === 401) throw authError(); // 403/429 sind Sperren oder Drosselung, kein abgelaufener Login
   if (!res.ok) {
     const t = await res.text().catch(() => '');
     throw new Error(`Garmin-Fehler (${res.status})${t ? ': ' + t.slice(0, 120) : ''}`);

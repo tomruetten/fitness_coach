@@ -363,7 +363,7 @@ async function sendToGarmin(date, connected, after) {
       ['c_today', 'c_week'].forEach((k) => store.del(k));
       toast(r.provisional ? 'Gesendet (Vorschau, wird am Tag angepasst)' : 'An Garmin gesendet');
       after();
-    } catch (e) { if (e.message && /neu verbinden|nicht mit Garmin/i.test(e.message)) openGarminConnect(run); else toast(e.message); }
+    } catch (e) { if (e.reconnect) openGarminConnect(run); else toast(e.message); } // Login nur, wenn der Server ihn wirklich verlangt (nicht bei Drosselung)
   };
   if (!connected) return openGarminConnect(run);
   await run();

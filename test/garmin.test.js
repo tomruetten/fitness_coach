@@ -122,3 +122,27 @@ test('Kilometer-Splits: Pausen zählen nicht zur Zeit, Grenzen werden interpolie
   assert.ok(Math.abs(sp[1].pace_s - 333) <= 2, String(sp[1].pace_s));
   assert.equal(sp[0].gap_s, undefined);
 });
+
+test('Senden: Drosselung beim Token-Refresh fordert keine neue Anmeldung und pausiert weitere Versuche', async () => {
+  const t = await boot();
+  let hits = 0;
+  setHttp(async () => { hits++; return new Response('Too Many Requests', { status: 429 }); });
+  try {
+    await t.store.setSetting('garmin_oauth', { oauthToken: 'a', oauthTokenSecret: 'b' });
+    await t.store.setSetting('garmin_access', { accessToken: 'alt', expiresAt: Date.now() - 1000 });
+    const week = await (await t.call('/api/week')).json();
+    const day = [...week.week, week.next].find((p) => p.garmin_can && p.date >= week.today);
+    if (!day) return;
+    const r = await t.call('/api/garmin/send', { date: day.date });
+    const j = await r.json();
+    assert.equal(r.status, 503); assert.equal(j.reconnect, false); assert.match(j.error, /begrenzt/);
+    const first = hits;
+    assert.equal((await t.call('/api/garmin/send', { date: day.date })).status, 503);
+    assert.equal(hits, first, 'Abkühlzeit: keine weitere Anfrage an Garmin');
+    // abgelehnter Token (400) verlangt dagegen neue Anmeldung
+    await t.store.setSetting('garmin_cooldown', null);
+    setHttp(async () => new Response('bad', { status: 401 }));
+    const r2 = await t.call('/api/garmin/send', { date: day.date });
+    assert.equal(r2.status, 409); assert.equal((await r2.json()).reconnect, true);
+  } finally { setHttp(null); t.close(); }
+});

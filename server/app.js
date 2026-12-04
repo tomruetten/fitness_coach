@@ -152,17 +152,26 @@ export function createApp({ store = getStore(), garmin = null, serveStatic = fal
     if (acc?.accessToken && acc.expiresAt - Date.now() > 5 * 60 * 1000) return acc.accessToken;
     const o = await store.getSetting('garmin_oauth');
     if (!o?.oauthToken) throw authError('Nicht mit Garmin verbunden. Bitte im Profil verbinden.');
+    const busy = (until) => Object.assign(new Error(`Garmin begrenzt gerade die Anfragen. Dein Login ist gespeichert, bitte in ein paar Minuten (ab ${new Date(until).toLocaleTimeString('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' })} Uhr) erneut senden.`), { code: 'GARMIN_BUSY' });
+    const cool = await store.getSetting('garmin_cooldown');
+    if (cool && cool > Date.now()) { if (acc?.accessToken && acc.expiresAt - Date.now() > 30 * 1000) return acc.accessToken; throw busy(cool); }
     let t;
     try { t = await garminRefreshToken(o.oauthToken, o.oauthTokenSecret); } catch (e) {
-      // Wird die Erneuerung gedrosselt, den noch gültigen alten Token weiterverwenden.
+      // Noch gültigen alten Token weiterverwenden, solange er trägt.
       if (acc?.accessToken && acc.expiresAt - Date.now() > 30 * 1000) return acc.accessToken;
-      throw authError(`Garmin-Anmeldung konnte nicht erneuert werden (${e.message}). Bitte im Profil neu verbinden.`);
+      // Nur ein vom Server abgelehnter Token verlangt eine neue Anmeldung. Drosselung, Sperre oder Netzfehler nicht:
+      // ein erneutes Login würde die Drosselung nur verschärfen.
+      if (e.status === 400 || e.status === 401) throw authError(`Garmin-Anmeldung ist abgelaufen (${e.message}). Bitte im Profil neu verbinden.`);
+      const until = Date.now() + 10 * 60 * 1000;
+      await store.setSetting('garmin_cooldown', until);
+      throw busy(until);
     }
+    await store.setSetting('garmin_cooldown', null);
     await store.setSetting('garmin_access', { accessToken: t.accessToken, expiresAt: t.expiresAt });
     return t.accessToken;
   };
   // Hinweis: 401 ist für die App-Sitzung reserviert (führt zum Login), deshalb Garmin-Fehler als 400/502.
-  const garminFail = (res, e) => res.status(e.code === 'GARMIN_AUTH' ? 409 : 502).json({ error: e.message, reconnect: e.code === 'GARMIN_AUTH' });
+  const garminFail = (res, e) => res.status(e.code === 'GARMIN_AUTH' ? 409 : e.code === 'GARMIN_BUSY' ? 503 : 502).json({ error: e.message, reconnect: e.code === 'GARMIN_AUTH' });
 
   app.get('/api/garmin/state', wrap(async (req, res) => {
     const o = await store.getSetting('garmin_oauth');

@@ -18,7 +18,7 @@ export async function api(path, body) {
   const r = await fetch('/api' + path, opt);
   const j = await r.json().catch(() => ({}));
   if (r.status === 401) { const e = new Error('auth'); e.auth = true; throw e; }
-  if (!r.ok) throw new Error(j.error || 'Fehler ' + r.status);
+  if (!r.ok) throw Object.assign(new Error(j.error || 'Fehler ' + r.status), { reconnect: !!j.reconnect });
   return j;
 }
 
