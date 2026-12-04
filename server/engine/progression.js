@@ -102,7 +102,12 @@ export function qualityHistory(activities, fit, date, isLongDay) {
       if (tot < 360) continue;
       const pace = sum(hard.map((s) => s.pace_s * s.dur_s)) / tot;
       const hr = sum(hard.map((s) => s.hr * s.dur_s)) / tot;
-      out.push({ date: r.local_date, type: pace <= p.interval * 1.04 ? 'vo2' : 'threshold', workMin: tot / 60, reps: hard.length, repMin: median(hard.map((s) => s.dur_s)) / 60, pace_s: Math.round(pace), hr: Math.round(hr), rpe: r.rpe ?? null, exact: true });
+      // Gemessene Zeit im Zielbereich liegt meist unter der geplanten (Anlaufphase jeder Wiederholung): 3 × 5 min wird als 13 min erkannt.
+      // Für die Progression zählt die geplante Wiederholungslänge, auf ganze Minuten gerundet (4,4 min gemessen = 5 min geplant).
+      const repMedMin = median(hard.map((s) => s.dur_s)) / 60;
+      const nomMin = hard.length >= 2 ? hard.length * Math.ceil(repMedMin - 0.3) : tot / 60;
+      const planMin = nomMin > tot / 60 && nomMin <= (tot / 60) * 1.25 ? nomMin : tot / 60;
+      out.push({ date: r.local_date, type: pace <= p.interval * 1.04 ? 'vo2' : 'threshold', workMin: tot / 60, planMin, reps: hard.length, repMin: repMedMin, pace_s: Math.round(pace), hr: Math.round(hr), rpe: r.rpe ?? null, exact: true });
     } else {
       const z = r.zone_s || [];
       const hardS = (z[3] || 0) + (z[4] || 0);
@@ -200,9 +205,9 @@ export function planQuality({ activities, date, fit, rd, wp, pain, isLongDay, pr
     if (h.rpe != null && h.rpe <= 6) return 1.12;
     return 1.08;
   };
-  let vT = (T ? T.workMin * factor(T) : 14);
-  if (!wp.deload && T && last === T) why.push({ rule: 'R-PROG', text: `Schwellenvolumen: ${T.workMin.toFixed(0)} min zuletzt → ${Math.round(vT)} min (${factor(T) >= 1.1 ? '+12 %, letzte Einheit fühlte sich leicht an' : factor(T) < 1 ? 'reduziert, letzte Einheit war sehr hart' : '+8 %'})` });
-  let vI = I ? I.workMin * factor(I) : 12;
+  let vT = (T ? (T.planMin ?? T.workMin) * factor(T) : 14);
+  if (!wp.deload && T && last === T) why.push({ rule: 'R-PROG', text: `Schwellenvolumen: ${(T.planMin ?? T.workMin).toFixed(0)} min zuletzt${T.planMin && Math.round(T.planMin) !== Math.round(T.workMin) ? ` (${T.reps} × ${Math.round(T.planMin / T.reps)} min geplant, ${T.workMin.toFixed(0)} min im Zielbereich gemessen)` : ''} → ${Math.round(vT)} min (${factor(T) >= 1.1 ? '+12 %, letzte Einheit fühlte sich leicht an' : factor(T) < 1 ? 'reduziert, letzte Einheit war sehr hart' : '+8 %'})` });
+  let vI = I ? (I.planMin ?? I.workMin) * factor(I) : 12;
   const cap = tb.budget;
   if (provisional === false && rd.level === 'medium') { vT *= 0.8; vI *= 0.8; }
   vT *= volScale; vI *= volScale;

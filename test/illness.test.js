@@ -235,3 +235,17 @@ test('Woche umplanen: Überhang einer früheren Verschiebung (Kraft am Montag) b
   }
   server.close();
 });
+
+test('Schwellen-Progression: 3 × 5 min (gemessen 13 min) wird nicht wieder als 3 × 5 geplant', async () => {
+  const { planQuality, qualityHistory } = await import('../server/engine/progression.js');
+  const seg = (pace, dur) => ({ pace_s: pace, dur_s: dur, hr: 180 });
+  const act = { sport: 'running', distance_m: 9000, duration_s: 3000, local_date: '2026-11-13', avg_hr: 160, rpe: 5, zone_s: [], best: { v: 2, segments: [seg(292, 265), seg(292, 262), seg(292, 262)] } };
+  const fit = { paces: { threshold: 298, interval: 280 }, lthr: 181, confidence: 'mittel', evidenceDays: 10 };
+  const easy = [0, 1, 2, 3].flatMap((w) => [3, 6].map((o) => ({ sport: 'running', distance_m: 11000, duration_s: 3600, local_date: addDays('2026-11-02', -7 * w + o), avg_hr: 140, zone_s: [] })));
+  const h = qualityHistory([act, ...easy], fit, '2026-12-04', () => false)[0];
+  assert.ok(h.workMin < 14 && h.planMin === 15, `gemessen ${h.workMin}, geplant ${h.planMin}`);
+  const q = planQuality({ activities: [act, ...easy], date: '2026-12-04', fit, rd: { level: 'good' }, wp: { c: 1, runs4: 8, avg4: 20, deload: false }, pain: null, isLongDay: () => false, provisional: false });
+  const st = q.structure;
+  assert.equal(q.kind, 'threshold');
+  assert.ok(st.reps * st.repMin > 15, `Volumen steigt: ${st.reps} × ${st.repMin}`);
+});
