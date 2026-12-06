@@ -146,3 +146,16 @@ test('Senden: Drosselung beim Token-Refresh fordert keine neue Anmeldung und pau
     assert.equal(r2.status, 409); assert.equal((await r2.json()).reconnect, true);
   } finally { setHttp(null); t.close(); }
 });
+
+test('Sync: Fehler von Garmin werden mit Grund gemeldet statt als „Serverfehler"', async () => {
+  const store = createMemoryStore();
+  const garmin = () => ({ searchActivities: async () => { throw new Error('Garmin 429 bei /activities, Authorization: Bearer abc123'); } });
+  const server = await new Promise((r) => { const s = createApp({ store, garmin }).listen(0, () => r(s)); });
+  try {
+    const r = await fetch(`http://127.0.0.1:${server.address().port}/api/sync`, { method: 'POST', headers: { 'X-Requested-With': 'fit', 'Content-Type': 'application/json', Cookie: `${COOKIE}=${createToken()}` }, body: '{}' });
+    const j = await r.json();
+    assert.equal(r.status, 502);
+    assert.match(j.error, /Sync fehlgeschlagen: Garmin 429/);
+    assert.ok(!j.error.includes('abc123'), 'Token wird nicht ausgegeben');
+  } finally { server.close(); }
+});

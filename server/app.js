@@ -637,8 +637,15 @@ export function createApp({ store = getStore(), garmin = null, serveStatic = fal
 
   app.post('/api/sync', wrap(async (req, res) => {
     const settings = await loadSettings(store);
-    const r = await runSync(garminClient(), store, { settings, maxNew: 6, deadlineMs: 40000, historyFrom: isDate(req.body?.from) ? req.body.from : null });
-    res.json(r);
+    try {
+      const r = await runSync(garminClient(), store, { settings, maxNew: 6, deadlineMs: 40000, historyFrom: isDate(req.body?.from) ? req.body.from : null });
+      res.json(r);
+    } catch (e) {
+      // Statt eines nichtssagenden „Serverfehler" den Grund zeigen (Garmin-Drosselung, abgelehnter Key, Speicherfehler …)
+      console.error('Sync fehlgeschlagen:', e);
+      const msg = String(e?.message || e).replace(/(apikey|bearer)\s+\S+/gi, '$1 …').slice(0, 220);
+      res.status(502).json({ error: `Sync fehlgeschlagen: ${msg}` });
+    }
   }));
 
   app.use('/api', (req, res) => res.status(404).json({ error: 'Nicht gefunden' }));
