@@ -112,7 +112,7 @@ export async function runSync(client, store, { settings = {}, maxNew = 6, histor
       added++;
     } catch (e) {
       errors.push({ id, error: e.message });
-      if (/Garmin lehnte|401|403/.test(e.message)) throw e;
+      if (/Garmin lehnte|Garmin sperrt|Token-Abruf|nicht erreichbar|401|403/.test(e.message)) throw e;
     }
   }
   // 2b. Ältere Läufe einmalig mit der erweiterten Auswertung (best.v = 4: Splits in reiner Laufzeit) nachrechnen: Bestleistungen über
@@ -133,7 +133,7 @@ export async function runSync(client, store, { settings = {}, maxNew = 6, histor
       } catch (e) {
         failed.add(a.id);
         errors.push({ id: a.id, error: e.message });
-        if (/Garmin lehnte|401|403/.test(e.message)) throw e;
+        if (/Garmin lehnte|Garmin sperrt|Token-Abruf|nicht erreichbar|401|403/.test(e.message)) throw e;
       }
     }
     if (errors.length) await store.setSetting('reprocess_failed', [...failed].slice(-100));

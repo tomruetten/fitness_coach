@@ -9,7 +9,7 @@ export const MAX_PAGE = 45;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const jwtExp = (jwt) => {
-  try { return JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString('utf8')).exp * 1000; } catch { return Date.now() + 3600e3; }
+  try { return JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString('utf8')).exp * 1000; } catch { return Date.now() + 22 * 3600e3; } // Token gilt laut Garmin 24 h; ein kurzer Ersatzwert würde bei jedem Aufruf einen neuen Token abrufen
 };
 
 export class GarminClient {
@@ -26,30 +26,48 @@ export class GarminClient {
 
   async getToken(force = false) {
     const margin = 3600e3; // eine Stunde Sicherheitsabstand
-    if (!force && this.token && this.token.exp - Date.now() > margin) return this.token.value;
-    let cached = this.token;
-    if (this.tokenCache) {
-      const c = await this.tokenCache.get();
-      if (c && (!cached || c.exp > cached.exp)) cached = c;
-      if (!force && c && c.exp - Date.now() > margin) { this.token = c; return c.value; }
+    const now = Date.now();
+    if (!force && this.token && this.token.exp - now > margin) return this.token.value;
+    const c = this.tokenCache ? await this.tokenCache.get() : null;
+    let cached = this.token && (!c || this.token.exp >= c.exp) ? this.token : c;
+    if (!force && c && c.exp - now > margin) { this.token = c; return c.value; }
+    const usable = () => (cached && cached.value && cached.exp - Date.now() > 60e3 ? cached.value : null);
+    // Garmin begrenzt den Token-Endpunkt hart (ca. 100 Abrufe) und sperrt danach lange. Deshalb: höchstens ein Versuch pro Minute,
+    // bei Sperre/Fehler eine Pause merken und in der Zeit nur den noch gültigen Token benutzen.
+    const blockedUntil = Math.max(c?.blockedUntil || 0, this.blockedUntil || 0);
+    if (blockedUntil > now) {
+      const v = usable();
+      if (v) { this.token = cached; return v; }
+      throw new Error(`Garmin sperrt den Token-Abruf vorübergehend (bis ${new Date(blockedUntil).toLocaleTimeString('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' })} Uhr): ${c?.lastError || this.lastError || 'zu viele Anfragen'}`);
     }
-    // Neuen Token holen. Bei Garmin-Störungen (5xx, 429, Netz) bis zu dreimal wiederholen und notfalls den noch gültigen alten Token weiterverwenden.
-    let lastErr = null;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      let res;
-      try { res = await this.fetch(BASE_URL + TOKEN_PATH, { method: 'POST', headers: { Accept: '*/*', Authorization: `ApiKey ${this.apiKey}` } }); } catch (e) { lastErr = e; await sleep(400 * 2 ** attempt); continue; }
-      if (res.ok) {
-        const value = (await res.text()).trim();
-        this.token = { value, exp: jwtExp(value) };
-        if (this.tokenCache) await this.tokenCache.set(this.token);
-        return value;
-      }
-      if (res.status === 401 || res.status === 403) throw new Error(`Garmin lehnte den API-Key ab (HTTP ${res.status}). Key abgelaufen oder gelöscht?`);
-      lastErr = new Error(`Garmin-Server nicht erreichbar (Token-Abruf HTTP ${res.status}). Das ist eine Störung bei Garmin, nicht dein Key. Später erneut versuchen.`);
-      if (attempt < 2) await sleep(400 * 2 ** attempt);
+    const remember = async (until, lastError) => {
+      this.blockedUntil = until; this.lastError = lastError;
+      if (this.tokenCache) await this.tokenCache.set({ ...(cached || {}), blockedUntil: until, lastError });
+    };
+    let res;
+    try { res = await this.fetch(BASE_URL + TOKEN_PATH, { method: 'POST', headers: { Accept: '*/*', Authorization: `ApiKey ${this.apiKey}` } }); } catch (e) {
+      await remember(Date.now() + 2 * 60e3, `Netzfehler: ${e.message}`);
+      const v = usable(); if (v) return v;
+      throw new Error(`Garmin nicht erreichbar: ${e.message}`);
     }
-    if (cached && cached.exp - Date.now() > 60e3) { this.token = cached; return cached.value; }
-    throw lastErr;
+    if (res.ok) {
+      const value = (await res.text()).trim();
+      this.token = { value, exp: jwtExp(value) };
+      this.blockedUntil = 0; this.lastError = null;
+      if (this.tokenCache) await this.tokenCache.set(this.token);
+      return value;
+    }
+    const body = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 160);
+    if (res.status === 401 || res.status === 403) throw new Error(`Garmin lehnte den API-Key ab (HTTP ${res.status}). Key abgelaufen oder gelöscht?`);
+    let retryS = Number(res.headers.get('retry-after'));
+    try { const j = JSON.parse(body); if (Number.isFinite(j?.retryInSeconds)) retryS = j.retryInSeconds; } catch { /* kein JSON */ }
+    // retryInSeconds -1 oder 429 = Sperre durch zu viele Abrufe: lange Pause. Sonstige 5xx: kurze Pause.
+    const limited = res.status === 429 || /"limit"|retryInSeconds/.test(body);
+    const pauseMs = limited ? Math.max(Number.isFinite(retryS) && retryS > 0 ? retryS * 1000 : 0, 60 * 60e3) : 5 * 60e3;
+    const msg = `Garmin-Token-Abruf HTTP ${res.status}${body ? `: ${body}` : ''}${limited ? ' (Abruf-Limit erreicht; Garmin hebt die Sperre nach einiger Zeit selbst auf)' : ' (Störung bei Garmin, nicht dein Key)'}`;
+    await remember(Date.now() + pauseMs, msg);
+    const v = usable(); if (v) return v;
+    throw new Error(msg);
   }
 
   async request(path, { params, accept = 'application/json', binary = false } = {}) {
