@@ -45,7 +45,7 @@ export class GarminClient {
       if (this.tokenCache) await this.tokenCache.set({ ...(cached || {}), blockedUntil: until, lastError });
     };
     let res;
-    try { res = await this.fetch(BASE_URL + TOKEN_PATH, { method: 'POST', headers: { Accept: '*/*', Authorization: `ApiKey ${this.apiKey}` } }); } catch (e) {
+    try { res = await this.fetch(BASE_URL + TOKEN_PATH, { method: 'POST', headers: { Accept: '*/*', Authorization: `ApiKey ${this.apiKey}` }, signal: AbortSignal.timeout(20000) }); } catch (e) { // hängt Garmin (Cloudflare 504 nach ~60 s), nicht die ganze Serverfunktion mitreißen
       await remember(Date.now() + 2 * 60e3, `Netzfehler: ${e.message}`);
       const v = usable(); if (v) return v;
       throw new Error(`Garmin nicht erreichbar: ${e.message}`);
