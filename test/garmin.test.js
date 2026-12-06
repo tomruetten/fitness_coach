@@ -159,3 +159,24 @@ test('Sync: Fehler von Garmin werden mit Grund gemeldet statt als „Serverfehle
     assert.ok(!j.error.includes('abc123'), 'Token wird nicht ausgegeben');
   } finally { server.close(); }
 });
+
+test('GarminClient: 5xx beim Token-Abruf wird wiederholt, 401 meldet den Key, alter Token springt ein', async () => {
+  const { GarminClient } = await import('../server/garmin/client.js');
+  const jwt = (exp) => `h.${Buffer.from(JSON.stringify({ exp: Math.floor(exp / 1000) })).toString('base64url')}.s`;
+  const res = (status, body = '') => new Response(body, { status });
+  // 500, 500, dann Erfolg
+  let n = 0;
+  const ok = jwt(Date.now() + 86400e3);
+  const c1 = new GarminClient({ apiKey: 'k', fetchImpl: async () => (++n < 3 ? res(500) : res(200, ok)) });
+  assert.equal(await c1.getToken(), ok); assert.equal(n, 3);
+  // dauerhaft 500: verständliche Meldung, nicht „Key abgelaufen"
+  const c2 = new GarminClient({ apiKey: 'k', fetchImpl: async () => res(500) });
+  await assert.rejects(c2.getToken(), /Störung bei Garmin/);
+  // dauerhaft 500, aber gecachter Token noch gültig (läuft in 30 min ab, unter dem Sicherheitsabstand)
+  const old = { value: jwt(Date.now() + 1800e3), exp: Date.now() + 1800e3 };
+  const c3 = new GarminClient({ apiKey: 'k', tokenCache: { get: async () => old, set: async () => {} }, fetchImpl: async () => res(500) });
+  assert.equal(await c3.getToken(), old.value);
+  // 401: Key abgelehnt
+  const c4 = new GarminClient({ apiKey: 'k', fetchImpl: async () => res(401) });
+  await assert.rejects(c4.getToken(), /lehnte den API-Key ab \(HTTP 401\)/);
+});

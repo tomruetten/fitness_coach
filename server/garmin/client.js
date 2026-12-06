@@ -27,16 +27,29 @@ export class GarminClient {
   async getToken(force = false) {
     const margin = 3600e3; // eine Stunde Sicherheitsabstand
     if (!force && this.token && this.token.exp - Date.now() > margin) return this.token.value;
-    if (!force && this.tokenCache) {
+    let cached = this.token;
+    if (this.tokenCache) {
       const c = await this.tokenCache.get();
-      if (c && c.exp - Date.now() > margin) { this.token = c; return c.value; }
+      if (c && (!cached || c.exp > cached.exp)) cached = c;
+      if (!force && c && c.exp - Date.now() > margin) { this.token = c; return c.value; }
     }
-    const res = await this.fetch(BASE_URL + TOKEN_PATH, { method: 'POST', headers: { Accept: '*/*', Authorization: `ApiKey ${this.apiKey}` } });
-    if (!res.ok) throw new Error(`Garmin lehnte den API-Key ab (HTTP ${res.status}). Key abgelaufen oder gelöscht?`);
-    const value = (await res.text()).trim();
-    this.token = { value, exp: jwtExp(value) };
-    if (this.tokenCache) await this.tokenCache.set(this.token);
-    return value;
+    // Neuen Token holen. Bei Garmin-Störungen (5xx, 429, Netz) bis zu dreimal wiederholen und notfalls den noch gültigen alten Token weiterverwenden.
+    let lastErr = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let res;
+      try { res = await this.fetch(BASE_URL + TOKEN_PATH, { method: 'POST', headers: { Accept: '*/*', Authorization: `ApiKey ${this.apiKey}` } }); } catch (e) { lastErr = e; await sleep(400 * 2 ** attempt); continue; }
+      if (res.ok) {
+        const value = (await res.text()).trim();
+        this.token = { value, exp: jwtExp(value) };
+        if (this.tokenCache) await this.tokenCache.set(this.token);
+        return value;
+      }
+      if (res.status === 401 || res.status === 403) throw new Error(`Garmin lehnte den API-Key ab (HTTP ${res.status}). Key abgelaufen oder gelöscht?`);
+      lastErr = new Error(`Garmin-Server nicht erreichbar (Token-Abruf HTTP ${res.status}). Das ist eine Störung bei Garmin, nicht dein Key. Später erneut versuchen.`);
+      if (attempt < 2) await sleep(400 * 2 ** attempt);
+    }
+    if (cached && cached.exp - Date.now() > 60e3) { this.token = cached; return cached.value; }
+    throw lastErr;
   }
 
   async request(path, { params, accept = 'application/json', binary = false } = {}) {
