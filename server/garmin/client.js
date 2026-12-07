@@ -92,7 +92,11 @@ export class GarminClient {
         await sleep(Number.isFinite(ra) && ra > 0 && ra <= 20 ? ra * 1000 : 500 * 2 ** attempt);
         continue;
       }
-      if (!res.ok) throw new Error(`Garmin ${res.status} bei ${path}`);
+      if (!res.ok) {
+        const b = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 140);
+        const wa = res.headers.get('www-authenticate');
+        throw new Error(`Garmin ${res.status} bei ${path}${b ? `: ${b}` : ''}${wa ? ` [${wa.slice(0, 80)}]` : ''}`);
+      }
       if (binary) return Buffer.from(await res.arrayBuffer());
       const text = await res.text();
       return text.trim() ? JSON.parse(text) : null;
