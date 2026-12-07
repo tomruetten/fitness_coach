@@ -1,6 +1,7 @@
 // Schlanker Client für die Garmin Connect Personal API (nur lesend).
 // Endpunkte und Grenzen entsprechen dem offiziellen Python-Client (Apache-2.0).
 import { unzipSync } from 'fflate';
+import { createHash } from 'node:crypto';
 
 export const BASE_URL = process.env.GARMIN_PERSONAL_API_BASE_URL || 'https://personal.connectapi.garmin.com';
 const TOKEN_PATH = '/personalapitoken-service/personal-api/personal-api-key/token';
@@ -8,7 +9,7 @@ export const MAX_DAYS = { sleep: 31, summaries: 31, hrv: 365 };
 export const MAX_PAGE = 45;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const jwtExp = (jwt) => {
+export const jwtExp = (jwt) => {
   try { return JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString('utf8')).exp * 1000; } catch { return Date.now() + 22 * 3600e3; } // Token gilt laut Garmin 24 h; ein kurzer Ersatzwert würde bei jedem Aufruf einen neuen Token abrufen
 };
 
@@ -19,6 +20,7 @@ export class GarminClient {
   constructor({ apiKey, tokenCache = null, fetchImpl = fetch }) {
     if (!apiKey) throw new Error('GARMIN_PERSONAL_API_KEY fehlt');
     this.apiKey = apiKey;
+    this.keyId = createHash('sha256').update(String(apiKey)).digest('hex').slice(0, 8); // ein neuer Key verwirft Token und Sperre des alten
     this.tokenCache = tokenCache;
     this.fetch = fetchImpl;
     this.token = null;
@@ -28,7 +30,8 @@ export class GarminClient {
     const margin = 3600e3; // eine Stunde Sicherheitsabstand
     const now = Date.now();
     if (!force && this.token && this.token.exp - now > margin) return this.token.value;
-    const c = this.tokenCache ? await this.tokenCache.get() : null;
+    let c = this.tokenCache ? await this.tokenCache.get() : null;
+    if (c?.keyId && c.keyId !== this.keyId) c = null; // Cache gehört zu einem anderen Key
     let cached = this.token && (!c || this.token.exp >= c.exp) ? this.token : c;
     if (!force && c && c.exp - now > margin) { this.token = c; return c.value; }
     const usable = () => (cached && cached.value && cached.exp - Date.now() > 60e3 ? cached.value : null);
@@ -42,7 +45,7 @@ export class GarminClient {
     }
     const remember = async (until, lastError) => {
       this.blockedUntil = until; this.lastError = lastError;
-      if (this.tokenCache) await this.tokenCache.set({ ...(cached || {}), blockedUntil: until, lastError });
+      if (this.tokenCache) await this.tokenCache.set({ ...(cached || {}), keyId: this.keyId, blockedUntil: until, lastError });
     };
     let res;
     try { res = await this.fetch(BASE_URL + TOKEN_PATH, { method: 'POST', headers: { Accept: '*/*', Authorization: `ApiKey ${this.apiKey}` }, signal: AbortSignal.timeout(20000) }); } catch (e) { // hängt Garmin (Cloudflare 504 nach ~60 s), nicht die ganze Serverfunktion mitreißen
@@ -52,7 +55,7 @@ export class GarminClient {
     }
     if (res.ok) {
       const value = (await res.text()).trim();
-      this.token = { value, exp: jwtExp(value) };
+      this.token = { value, exp: jwtExp(value), keyId: this.keyId };
       this.blockedUntil = 0; this.lastError = null;
       if (this.tokenCache) await this.tokenCache.set(this.token);
       return value;

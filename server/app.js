@@ -17,7 +17,7 @@ import { trends, trendsWindow } from './engine/trends.js';
 import { sessionFor, strengthAnalysis, exerciseInfo, exerciseCatalog, loggedDay } from './engine/strength.js';
 import { addDays, diffDays, weekDates, weekday } from './engine/dates.js';
 import { illnessState, illnessView, isSick, SEVERITIES } from './engine/illness.js';
-import { GarminClient } from './garmin/client.js';
+import { GarminClient, jwtExp } from './garmin/client.js';
 import { runSync } from './garmin/sync.js';
 import { timingSafeEqual } from 'crypto';
 import { trainingStatus } from './engine/status.js';
@@ -68,6 +68,15 @@ export function createApp({ store = getStore(), garmin = null, serveStatic = fal
       tokenCache: { get: () => store.getSetting('garmin_token'), set: (v) => store.setSetting('garmin_token', v) },
     });
   };
+
+  // Notausgang, wenn Garmin den Token-Abruf von Vercel aus verweigert: Token auf dem eigenen Rechner per curl holen und hier einfügen (gilt 24 h).
+  app.post('/api/garmin/token', wrap(async (req, res) => {
+    const raw = String(req.body?.token || '').replace(/^Bearer\s+/i, '').replace(/\s+/g, '');
+    const exp = raw.split('.').length === 3 ? jwtExp(raw) : 0;
+    if (raw.length < 100 || !exp || exp < Date.now() + 5 * 60e3) return res.status(400).json({ error: 'Das ist kein gültiger, noch nicht abgelaufener Token (er beginnt mit eyJ).' });
+    await store.setSetting('garmin_token', { value: raw, exp, manual: true });
+    res.json({ ok: true, expires_at: new Date(exp).toISOString() });
+  }));
 
   app.get('/api/health', wrap(async (req, res) => {
     const has = (k) => !!process.env[k];

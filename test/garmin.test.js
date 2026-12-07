@@ -191,3 +191,19 @@ test('GarminClient: Token-Abruf höchstens einmal pro Fehlerfenster, Sperre wird
   await c5.getToken(); await c5.getToken(); await c5.getToken();
   assert.equal(m, 1);
 });
+
+test('Garmin-Token manuell einfügen und Cache eines anderen Keys ignorieren', async () => {
+  const t = await boot();
+  const jwt = (exp) => `h.${Buffer.from(JSON.stringify({ exp: Math.floor(exp / 1000) })).toString('base64url')}.${'x'.repeat(90)}`;
+  assert.equal((await t.call('/api/garmin/token', { token: 'abc' })).status, 400);
+  assert.equal((await t.call('/api/garmin/token', { token: jwt(Date.now() - 1000) })).status, 400);
+  const good = jwt(Date.now() + 86400e3);
+  assert.equal((await t.call('/api/garmin/token', { token: `Bearer ${good}` })).status, 200);
+  assert.equal((await t.store.getSetting('garmin_token')).value, good);
+  t.close();
+  const { GarminClient } = await import('../server/garmin/client.js');
+  let n = 0;
+  const old = { value: 'alt', exp: Date.now() + 86400e3, keyId: 'fremd', blockedUntil: Date.now() + 3600e3, lastError: 'x' };
+  const c = new GarminClient({ apiKey: 'neu', tokenCache: { get: async () => old, set: async () => {} }, fetchImpl: async () => { n++; return new Response('h.' + Buffer.from('{"exp":9999999999}').toString('base64url') + '.s', { status: 200 }); } });
+  assert.match(await c.getToken(), /^h\./); assert.equal(n, 1);
+});

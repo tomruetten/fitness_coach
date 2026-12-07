@@ -670,6 +670,7 @@ async function viewMore(isCurrent = () => true) {
     <h2>Garmin</h2><div class="group">
       <button type="button" class="srow btn" id="sync">${IC.sync}<span class="sl">Jetzt synchronisieren</span>${CHEV_R}</button>
       <button type="button" class="srow btn" id="hist">${IC.hist}<span class="sl">Verlauf ab 01.01. laden</span>${CHEV_R}</button>
+      <button type="button" class="srow btn" id="gTok">${IC.key}<span class="sl">Garmin-Token einfügen</span><span class="muted">Notlösung</span>${CHEV_R}</button>
       <button type="button" class="srow btn" id="gConn">${IC.watch}<span class="sl">Trainings an die Uhr senden</span><span class="gstate${gs?.connected ? ' on' : ''}">${gs?.connected ? 'Verbunden' : 'Verbinden'}</span>${CHEV_R}</button>
       ${gs?.connected ? '<button type="button" class="srow btn out2" id="gOff"><span class="sl">Garmin-Verbindung trennen</span></button>' : ''}
     </div><p class="gfoot" id="syncInfo">Holt neue Aktivitäten und Gesundheitsdaten.</p>
@@ -749,6 +750,14 @@ async function viewMore(isCurrent = () => true) {
     $('#gOff')?.addEventListener('click', async () => { try { await api('/garmin/disconnect', {}); toast('Verbindung getrennt'); store.del('c_more'); render(); } catch (e) { toast(e.message); } });
     setupPush(pu);
     $('#sync').onclick = () => doSync();
+    $('#gTok').onclick = () => {
+      const el = document.createElement('div'); el.className = 'sheet-wrap';
+      el.innerHTML = `<div class="sheet-bg"></div><div class="sheet" role="dialog" aria-modal="true" aria-label="Garmin-Token einfügen"><div class="grabber"></div><h3>Garmin-Token einfügen</h3><p class="muted">Wenn Garmin den Abruf vom Server verweigert: Token am eigenen Rechner holen (Terminal: curl -X POST 'https://personal.connectapi.garmin.com/personalapitoken-service/personal-api/personal-api-key/token' -H 'Authorization: ApiKey DEIN_KEY'), die Ausgabe hier einfügen. Gilt 24 Stunden.</p><textarea id="tokIn" rows="4" style="width:100%;border-radius:12px;border:1px solid #d1d1d6;padding:10px;font:12px monospace" placeholder="eyJ…"></textarea><div class="group"><button type="button" class="srow btn" id="tokOk"><span class="sl blue">Speichern</span></button></div><button type="button" class="link" id="tokX">Abbrechen</button></div>`;
+      document.body.append(el); requestAnimationFrame(() => el.classList.add('open'));
+      const close = () => { el.classList.remove('open'); setTimeout(() => el.remove(), 250); };
+      $('.sheet-bg', el).onclick = close; $('#tokX', el).onclick = close;
+      $('#tokOk', el).onclick = async () => { try { await api('/garmin/token', { token: $('#tokIn', el).value }); close(); toast('Token gespeichert'); } catch (e) { toast(e.message); } };
+    };
     $('#hist').onclick = () => doSync(new Date().getFullYear() + '-01-01');
     $('#addPk').onclick = async () => { try { await registerPasskey('', navigator.platform || 'Gerät'); toast('Passkey angelegt'); store.del('c_more'); render(); } catch (e) { toast(e.name === 'NotAllowedError' ? 'Abgebrochen' : e.message); } };
     $('#out').onclick = async () => { await api('/auth/logout', {}); start(); };
