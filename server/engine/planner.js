@@ -182,7 +182,13 @@ export function planDay(ctx, opts = {}) {
   const { fit, wp, block } = pc;
   const raceDay = raceInfo(settings, date, fit);
   const raceNote = raceDay ? { illness: raceDay.illness, date: raceDay.date, daysLeft: raceDay.daysLeft, weeksLeft: raceDay.weeksLeft, phase: raceDay.phase, label: raceDay.label, goalPace: raceDay.goalPace, usedPace: raceDay.usedPace, capped: raceDay.capped } : null;
-  const base = { race: raceNote, date, weekday: WEEKDAYS[wd], kind: slot.kind, label: slot.label, fixed: !!slot.fixed, block: { name: block.name, label: BLOCK_LABEL[block.name], week: block.week, deload: block.deload }, provisional: !!opts.provisional, moved: !!settings._ov?.[date] && settings._ov[date] !== (settings.week[wd]?.kind || 'rest') };
+  // Auffälligen Ruhepuls-Wert benennen, damit er in der App als Messfehler markiert werden kann
+  let rhrFlag = null;
+  if (rd.signals?.some((x) => x.id === 'R-RHR')) {
+    const cand = (ctx.days || []).filter((x) => Number.isFinite(x.resting_hr) && diffDays(date, x.date) >= 0 && diffDays(date, x.date) <= 2).sort((a, b) => b.resting_hr - a.resting_hr)[0];
+    if (cand) rhrFlag = { date: cand.date, value: Math.round(cand.resting_hr) };
+  }
+  const base = { rhr_flag: rhrFlag, race: raceNote, date, weekday: WEEKDAYS[wd], kind: slot.kind, label: slot.label, fixed: !!slot.fixed, block: { name: block.name, label: BLOCK_LABEL[block.name], week: block.week, deload: block.deload }, provisional: !!opts.provisional, moved: !!settings._ov?.[date] && settings._ov[date] !== (settings.week[wd]?.kind || 'rest') };
 
   const loadHigh = rd.signals?.some((s) => s.id === 'R-LOAD');
   const scaleWeek = block.deload ? 0.8 : loadHigh ? 0.85 : 1;

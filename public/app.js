@@ -295,6 +295,7 @@ function drawToday(d, stale) {
   const head = `<div class="head"><div class="eyebrow">${new Date(d.date + 'T12:00').toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}${stale ? ' · offline' : ''}</div><h1>Heute</h1></div>`;
   let html = head + pills(d) + cockpit(d);
   const sickDay = !!(p.sick || p.relapse);
+  if (p.rhr_flag) html += `<div class="card"><div class="kicker">Ruhepuls ${p.rhr_flag.value} bpm</div><p class="blurb">Dieser Wert zieht die Erholung herunter. Falls die Uhr nachts nicht getragen wurde, ist er ein Messfehler. Dann zählt er nicht und der Plan wird neu berechnet.</p><button type="button" class="link purple" id="rhrIgnore" data-date="${esc(p.rhr_flag.date)}">Messwert ignorieren</button></div>`;
   if (!sickDay) html += returnCard(d);
   html += sickDay ? sickCard(d) : g === 'strength' && d.session ? heuteKraftCard(d) : g === 'run' ? runCard({ ...d, garmin: d.garmin, stat: p.kind !== 'rest' ? { date: d.date, status: d.status } : null }) : otherCard({ ...d, stat: p.kind !== 'rest' ? { date: d.date, status: d.status } : null });
   if (!sickDay && g !== 'strength' && g !== 'run' && d.strength_done) html += heuteKraftCard(d);
@@ -309,6 +310,7 @@ function drawToday(d, stale) {
   $$('[data-go]', app).forEach((b) => b.addEventListener('click', () => go(b.dataset.go, { kind: b.dataset.kind, blank: !!b.dataset.blank, edit: !!b.dataset.edit })));
   play(app, 'today');
   $('#kraftStart')?.addEventListener('click', openKraftStart);
+  $('#rhrIgnore')?.addEventListener('click', async (e) => { try { await api('/day/rhr-ignore', { date: e.currentTarget.dataset.date }); ['c_more', 'c_today', 'c_week'].forEach((k) => store.del(k)); toast('Messwert wird ignoriert'); render(); } catch (err) { toast(err.message); } });
   $('#painBtn')?.addEventListener('click', () => openPain(d.date));
   $('#siBtn')?.addEventListener('click', () => go('day', { date: d.date }));
   $('#unfitBtn')?.addEventListener('click', async () => {

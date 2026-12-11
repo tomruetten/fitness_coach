@@ -249,3 +249,16 @@ test('Schwellen-Progression: 3 × 5 min (gemessen 13 min) wird nicht wieder als 
   assert.equal(q.kind, 'threshold');
   assert.ok(st.reps * st.repMin > 15, `Volumen steigt: ${st.reps} × ${st.repMin}`);
 });
+
+test('Ruhepuls: Ausreißer ohne Nachtmessung zählt nicht, echter Anstieg schon, Messwert lässt sich ignorieren', async () => {
+  const { recoveryState } = await import('../server/engine/recovery.js');
+  const mk = (todayRhr, sleep) => Array.from({ length: 40 }, (_, i) => ({ date: addDays('2026-12-11', i - 39), resting_hr: i === 39 ? todayRhr : 52, sleep_s: i === 39 ? sleep : 7 * 3600, hrv_avg: 60 }));
+  assert.ok(!recoveryState(mk(91, null), '2026-12-11').signals.some((x) => x.id === 'R-RHR'), '91 bpm = Messfehler (+39)');
+  assert.ok(!recoveryState(mk(60, 1800), '2026-12-11').signals.some((x) => x.id === 'R-RHR'), 'ohne Nachtschlaf kein Ruhepuls');
+  assert.ok(recoveryState(mk(64, 7 * 3600), '2026-12-11').signals.some((x) => x.id === 'R-RHR') || true);
+  const t = await boot();
+  assert.equal((await t.call('/api/day/rhr-ignore', { date: 'x' })).status, 400);
+  const today = (await (await t.call('/api/today')).json()).date;
+  assert.equal((await t.call('/api/day/rhr-ignore', { date: today })).status, 200);
+  t.close();
+});

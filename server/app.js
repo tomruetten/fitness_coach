@@ -348,6 +348,19 @@ export function createApp({ store = getStore(), garmin = null, serveStatic = fal
   }));
 
   // „Heute nicht fit“: stuft die heutige Einheit herunter. Nur für den heutigen Tag.
+  // Ruhepuls-Wert eines Tages als Messfehler markieren (oder wieder zulassen); der Plan wird danach neu berechnet
+  app.post('/api/day/rhr-ignore', wrap(async (req, res) => {
+    const date = req.body?.date;
+    if (!isDate(date)) return res.status(400).json({ error: 'Ungültiges Datum' });
+    const today = (await loadContext(store)).today;
+    if (date > today || date < addDays(today, -14)) return res.status(400).json({ error: 'Nur die letzten 14 Tage' });
+    const all = (await store.getSetting('rhr_ignore')) || {};
+    if (req.body?.ignore === false) delete all[date]; else all[date] = true;
+    for (const k of Object.keys(all)) if (k < addDays(today, -60)) delete all[k];
+    await store.setSetting('rhr_ignore', all);
+    res.json({ ok: true });
+  }));
+
   app.post('/api/day/unfit', wrap(async (req, res) => {
     const settings = await loadSettings(store);
     const today = todayIn(settings.timezone);

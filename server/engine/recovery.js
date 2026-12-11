@@ -34,8 +34,12 @@ export function recoveryState(days, asOf) {
   const hrvMean = hrvMeanLn != null ? Math.exp(hrvMeanLn) : null;
   const hrvSd = hrvSdLn != null && hrvMean != null ? hrvMean * hrvSdLn : null; // grobe SD in ms für die Anzeige
 
-  const rhrNow = mean(last7.slice(-3).map((d) => d.resting_hr).filter(Number.isFinite));
-  const rhrBase = mean(base.map((d) => d.resting_hr).filter(Number.isFinite));
+  // Ruhepuls nur aus Tagen mit Nachtmessung: ohne getragene Uhr berechnet Garmin ihn aus Tageswerten (z. B. 91 statt 52 bpm)
+  const rhrOf = (d) => (Number.isFinite(d.resting_hr) && !(Number.isFinite(d.sleep_s) && d.sleep_s < 3 * 3600) ? d.resting_hr : null);
+  const rhrBase = mean(base.map(rhrOf).filter(Number.isFinite));
+  const rhrNow3 = last7.slice(-3).map(rhrOf).filter(Number.isFinite);
+  // Ein Wert, der mehr als 20 bpm über der Basislinie liegt, ist ein Messfehler und kein Zeichen von Überlastung
+  const rhrNow = mean(rhrBase != null ? rhrNow3.filter((v) => v <= rhrBase + 20) : rhrNow3);
 
   const sleeps = days
     .filter((d) => inRange(d, end - 1, end))

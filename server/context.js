@@ -28,7 +28,7 @@ export async function loadContext(store, { date } = {}) {
   const settings = await loadSettings(store);
   const today = todayIn(settings.timezone);
   const d = date || today;
-  const [activities, days, oldLog, sets, pain, overrides, status, unfit, illness] = await Promise.all([
+  const [activities, days, oldLog, sets, pain, overrides, status, unfit, illness, rhrIgnore] = await Promise.all([
     store.activitiesSince(addDays(d, -130)),
     store.daysSince(addDays(d, -75)),
     store.strengthSince(addDays(d, -90)),
@@ -38,6 +38,7 @@ export async function loadContext(store, { date } = {}) {
     store.getSetting('day_status'),
     store.getSetting('unfit'),
     store.getSetting('illness'),
+    store.getSetting('rhr_ignore'),
   ]);
   settings._ov = overrides || {};
   settings._unfit = unfit || {};
@@ -45,5 +46,8 @@ export async function loadContext(store, { date } = {}) {
   settings._today = today;
   settings._status = status || {};
   const strengthLog = [...oldLog, ...legacyLog(sets.filter((x) => x.date >= addDays(d, -90)))];
-  return { date: d, today, settings, activities, days, strengthLog, sets, pain };
+  // Vom Nutzer als Messfehler markierte Ruhepuls-Werte (Uhr nachts nicht getragen) zählen nicht
+  const ign = rhrIgnore || {};
+  const daysClean = days.map((x) => (ign[x.date] && Number.isFinite(x.resting_hr) ? { ...x, resting_hr: null, resting_hr_ignored: x.resting_hr } : x));
+  return { date: d, today, settings, activities, days: daysClean, strengthLog, sets, pain };
 }
